@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Callable
 from typing import Any
+
+import pytest
 
 from pyvterm.transport import DEFAULT_BAUDRATE, MemoryTransport, SerialTransport
 
@@ -57,21 +61,24 @@ class FakeSerial:
         self.reset_out += 1
 
 
+def _open(make_fake: Callable[..., Any], **kw: Any) -> tuple[SerialTransport, Any]:
+    captured: dict[str, Any] = {}
+
+    def factory(**kwargs: Any) -> Any:
+        captured["fake"] = make_fake(**kwargs)
+        return captured["fake"]
+
+    transport = SerialTransport("/dev/ttyTEST", settle=0, serial_factory=factory, **kw)
+    return transport, captured["fake"]
+
+
 def _make(**kw: Any) -> tuple[SerialTransport, FakeSerial]:
-    captured: dict[str, FakeSerial] = {}
-
-    def factory(**kwargs: Any) -> FakeSerial:
-        fake = FakeSerial(**kwargs)
-        captured["fake"] = fake
-        return fake
-
     # These tests exercise raw writes; flow control is on by default but is
     # covered by its own tests, so default it off here unless asked for. A fixed
     # baud skips auto-detection (covered by its own tests).
     kw.setdefault("flow_control", None)
     kw.setdefault("baudrate", DEFAULT_BAUDRATE)
-    transport = SerialTransport("/dev/ttyTEST", settle=0, serial_factory=factory, **kw)
-    return transport, captured["fake"]
+    return _open(FakeSerial, **kw)
 
 
 def test_serial_transport_opens_8n1_no_flow_control():
@@ -98,13 +105,23 @@ def test_serial_transport_flow_control_sends_after_ready():
     assert transport.flow_control == 0x06  # stays on once the byte is seen
 
 
-def test_serial_transport_v2_decodes_timing_record():
+@pytest.mark.parametrize(
+    "replies",
+    [
+        pytest.param([b"\x04\xd2\x00\x64\x00"], id="whole"),
+        pytest.param([b"\x04", b"\xd2\x00", b"\x64\x00"], id="split across reads"),
+    ],
+)
+def test_serial_transport_v2_decodes_timing_record(replies):
     # Once v2 is negotiated, the receiver's reply IS the 5-byte timing record
     # (draw_us=0x04D2=1234, vectors=0x0064=100, flags=0) — no sync byte, no
-    # marker. Its arrival is the readiness signal, so the frame sends.
+    # marker. Its arrival is the readiness signal, so the frame sends. A record
+    # that arrives in fragments is reassembled, and the frame is only released
+    # once the whole record has been read.
     transport, fake = _make(flow_control=0x06, sync_timeout=0.5)
     transport._v2 = True
-    fake.read = lambda n=1: b"\x04\xd2\x00\x64\x00"  # type: ignore[assignment]
+    chunks = iter(replies)
+    fake.read = lambda n=1: next(chunks, b"")  # type: ignore[assignment]
     assert transport.write(b"\x01\x02\x03\x04") == 4
     assert transport.frames_sent == 1
     timing = transport.last_timing
@@ -127,21 +144,6 @@ def test_serial_transport_v2_timing_flags_overflow_and_idle():
     assert timing.overflow is True
     assert timing.idle is True
     assert timing.max_fps == float("inf")
-
-
-def test_serial_transport_v2_record_split_across_reads():
-    # The record arrives in fragments; the transport reassembles it and only
-    # releases the frame once the whole 5-byte record has been read.
-    transport, fake = _make(flow_control=0x06, sync_timeout=0.5)
-    transport._v2 = True
-    chunks = iter([b"\x04", b"\xd2\x00", b"\x64\x00"])
-    fake.read = lambda n=1: next(chunks, b"")  # type: ignore[assignment]
-    assert transport.write(b"\x01\x02\x03\x04") == 4
-    assert transport.frames_sent == 1
-    timing = transport.last_timing
-    assert timing is not None
-    assert timing.draw_us == 1234
-    assert timing.vectors == 100
 
 
 def test_serial_transport_v2_surplus_bytes_kept_for_next_frame():
@@ -237,17 +239,9 @@ class AutoBaudFakeSerial:
 
 
 def _make_autobaud(target: int | None, **kw: Any) -> tuple[SerialTransport, AutoBaudFakeSerial]:
-    captured: dict[str, AutoBaudFakeSerial] = {}
-
-    def factory(**kwargs: Any) -> AutoBaudFakeSerial:
-        fake = AutoBaudFakeSerial(target, **kwargs)
-        captured["fake"] = fake
-        return fake
-
     kw.setdefault("baudrate", "auto")
     kw.setdefault("detect_timeout", 0.02)
-    transport = SerialTransport("/dev/ttyTEST", settle=0, serial_factory=factory, **kw)
-    return transport, captured["fake"]
+    return _open(functools.partial(AutoBaudFakeSerial, target), **kw)
 
 
 def test_detect_baud_finds_the_matching_rate():
