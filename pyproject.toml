@@ -85,6 +85,10 @@ line-length = 100
 target-version = "py312"
 src = ["src", "tests", "examples"]
 
+[tool.black]
+line-length = 100
+target-version = ["py312"]
+
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM"]
 
@@ -105,3 +109,6 @@ roots = ["src", "tests", "examples"]
 strict-roots = true
 strict-reasons = true
 vectorize = true
+
+[tool.pysayme.allow]
+"examples/cube3d.py:main -> examples/lissajous.py:main" = "Each example is a standalone script meant to be read and copied on its own, so each keeps its own preview, dry-run and streaming loop."
