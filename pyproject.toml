@@ -45,6 +45,7 @@ dev = [
     "pytest-cov>=4.0",
     "ruff>=0.5",
     "mypy>=1.8",
+    "pysayme>=0.15",
     "types-pyserial",
     "build>=1.0",
     "twine>=5.0",
@@ -98,3 +99,9 @@ warn_unused_configs = true
 [[tool.mypy.overrides]]
 module = ["serial", "serial.*"]
 ignore_missing_imports = true
+
+[tool.pysayme]
+roots = ["src", "tests", "examples"]
+strict-roots = true
+strict-reasons = true
+vectorize = true

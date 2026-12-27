@@ -32,6 +32,13 @@ jobs:
         run: ruff format --check .
       - name: mypy
         run: mypy
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/pysayme
+          key: pysayme-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+          restore-keys: pysayme-${{ runner.os }}-
+      - name: pysayme
+        run: pysayme check --behaviour
 
   test:
     name: Test (${{ matrix.os }}, py${{ matrix.python-version }})
@@ -54,7 +61,7 @@ jobs:
       - run: python -m pip install --upgrade pip
       - run: pip install -e ".[dev]"
       - name: pytest
-        run: pytest --cov=pyvterm --cov-report=term-missing
+        run: pytest -p no:pysayme --cov=pyvterm --cov-report=term-missing
       - name: lissajous example smoke test
         run: python examples/lissajous.py --dry-run --frames 3 --fps 0
       - name: cube3d example smoke test
